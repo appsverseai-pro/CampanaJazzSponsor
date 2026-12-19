@@ -327,9 +327,11 @@ const TRACK = (()=>{
 function post(payload){
   if (!CONFIG.leadEndpoint) return false;
   const body = JSON.stringify({...payload, ref: TRACK.ref, sid: TRACK.sid, embed: TRACK.embed, referrer: TRACK.referrer, t: new Date().toISOString()});
+  // No cookies are sent (credentials:"omit"): Google rejects web-app requests
+  // from people signed in to several Google accounts if their cookies go along.
   try {
-    if (navigator.sendBeacon && navigator.sendBeacon(CONFIG.leadEndpoint, new Blob([body], {type:"text/plain;charset=utf-8"}))) return true;
-    fetch(CONFIG.leadEndpoint, {method:"POST", mode:"no-cors", keepalive:true, headers:{"Content-Type":"text/plain;charset=utf-8"}, body});
+    fetch(CONFIG.leadEndpoint, {method:"POST", mode:"no-cors", credentials:"omit", keepalive: body.length < 60000,
+      headers:{"Content-Type":"text/plain;charset=utf-8"}, body}).catch(()=>{});
     return true;
   } catch(e){ return false; }
 }
