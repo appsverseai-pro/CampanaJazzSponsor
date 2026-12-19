@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Campana Jazz Festival – Sponsor Chat</title>
+<script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
+<script defer src="/_vercel/insights/script.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;1,700&family=Nunito+Sans:wght@400;600;700;800&family=Caveat:wght@700&display=swap" rel="stylesheet">
 <style>
@@ -114,6 +116,7 @@ form.composer{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-i
 .send{width:46px;height:46px;border-radius:50%;border:0;background:var(--gold);color:#fff;font-size:20px;display:grid;place-items:center;flex:none}
 .send:hover{background:#ad7f1f}
 .foot{font-size:11px;color:var(--muted);text-align:center;padding:0 0 6px;background:#fff}
+.foot .privacy{display:block;font-size:9.5px;opacity:.75;margin-top:2px}
 
 /* floating launcher (shown when panel closed) */
 .launcher{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:40;display:flex;align-items:center;gap:10px;background:var(--plum);color:#fff;border:0;border-radius:999px;padding:12px 18px 12px 12px;box-shadow:var(--shadow);font-weight:800}
@@ -182,7 +185,7 @@ body.embed #closeBtn{display:none}
     <input id="input" type="text" placeholder="Ask me anything… (prices, perks, how to pay)" aria-label="Type your message" enterkeyhint="send">
     <button class="send" aria-label="Send">➤</button>
   </form>
-  <div class="foot">Amador Friends of Music · 501(c)(3) · EIN 68-0230944</div>
+  <div class="foot">Amador Friends of Music · 501(c)(3) · EIN 68-0230944<span class="privacy">Chats are saved so our team can follow up and improve Duke.</span></div>
 </aside>
 
 <div class="lightbox" id="lightbox" role="dialog" aria-label="Enlarged image"><button class="x" aria-label="Close">✕</button><img alt=""></div>
@@ -199,14 +202,15 @@ const CONFIG = {
   orgName: "Amador Friends of Music (AFM)",
   ein: "68-0230944",
   sponsorContactName: "the Campana sponsorship team",          // TODO: real person's name
-  sponsorEmail: "campanajazzsponsor@gmail.com",                  // TODO: confirm right inbox for Campana sponsors
+  sponsorEmail: "campanajazzsponsor@gmail.com",               // inbox for Campana sponsor inquiries
   sponsorDeadline: "",                                        // TODO e.g. "January 9, 2027" (leave "" if none)
   logoSpecs: "a high-resolution PNG or vector (SVG/PDF/AI) logo", // TODO confirm
   payByCheck: "Amador Friends of Music, PO Box 602, Pleasanton, CA 94566",
   payOnlineUrl: "",                                           // TODO e.g. Square/PayPal/Stripe link (leave "" if none)
-  // Google Apps Script Web App URL that writes leads into a Google Sheet + emails the team.
-  // Leave "" and the bot falls back to a pre-filled email.
-  leadEndpoint: "",
+  // Google Apps Script Web App URL (ends in /exec). It emails new leads to the
+  // team and saves leads + chats to the Google Sheet.
+  // Leave "" and the bot falls back to a pre-filled email (and nothing is saved).
+  leadEndpoint: "https://script.google.com/macros/s/AKfycbx7SisRum3KogZnENMUGr5NyxtZu2_WDpEocsE6NgGO6_Ycgey6eeeUU16KSK2vXVhXqQ/exec",
   botName: "Duke"
 };
 
@@ -247,7 +251,7 @@ const JOKES = [
 let jokeIdx = Math.floor(Math.random()*JOKES.length);
 
 /* =========================================================
-   KNOWLEDGE BASE: add a question pattern and an answer to teach Scat
+   KNOWLEDGE BASE: add a question pattern and an answer to teach Duke
    something new. Patterns are checked before everything else.
    ========================================================= */
 const KB = [
@@ -312,6 +316,28 @@ let lastSender = null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
+/* ---------- Tracking: visitor code (?r=), session id, chat log ---------- */
+const TRACK = (()=>{
+  const p = new URLSearchParams(location.search);
+  let ref = (p.get("r") || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g,"").slice(0,20);
+  try { if (ref) localStorage.setItem("campana_ref", ref); else ref = localStorage.getItem("campana_ref") || ""; } catch(e){}
+  const sid = Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+  return { ref, sid, embed: p.get("embed")==="1", referrer: document.referrer || "" };
+})();
+function post(payload){
+  if (!CONFIG.leadEndpoint) return false;
+  const body = JSON.stringify({...payload, ref: TRACK.ref, sid: TRACK.sid, embed: TRACK.embed, referrer: TRACK.referrer, t: new Date().toISOString()});
+  try {
+    if (navigator.sendBeacon && navigator.sendBeacon(CONFIG.leadEndpoint, new Blob([body], {type:"text/plain;charset=utf-8"}))) return true;
+    fetch(CONFIG.leadEndpoint, {method:"POST", mode:"no-cors", keepalive:true, headers:{"Content-Type":"text/plain;charset=utf-8"}, body});
+    return true;
+  } catch(e){ return false; }
+}
+function logEvent(who, text){
+  const plain = String(text||"").replace(/<br\s*\/?>/gi," ").replace(/<[^>]+>/g,"").replace(/\s+/g," ").trim().slice(0,600);
+  post({type:"event", who, text: plain});
+}
+
 function scroll(){ requestAnimationFrame(()=> log.scrollTop = log.scrollHeight); }
 function clearChips(){ log.querySelectorAll(".chips").forEach(c=>c.remove()); }
 
@@ -329,10 +355,11 @@ async function bot(...msgs){
     const plain = typeof m==="string" ? m.replace(/<[^>]+>/g,"") : "";
     await sleep(Math.min(1300, 420 + plain.length*9));
     t.remove(); lastSender = log.lastElementChild && log.lastElementChild.classList.contains("bot") ? "bot" : null;
-    if (typeof m === "string") addRow("bot", m); else addRow("bot", m, true);
+    if (typeof m === "string") { addRow("bot", m); logEvent("duke", m); }
+    else { addRow("bot", m, true); logEvent("duke", m.alt ? `[picture: ${m.alt}]` : (m.classList && m.classList.contains("card") ? `[card] ${m.textContent}` : `[${(m.className||"item")}] ${m.textContent||""}`)); }
   }
 }
-function me(text){ clearChips(); addRow("me", esc(text)); }
+function me(text, how){ clearChips(); addRow("me", esc(text)); logEvent(how==="typed" ? "visitor" : "visitor (button)", text); }
 function chips(list){
   clearChips();
   const wrap = document.createElement("div"); wrap.className="chips";
@@ -459,21 +486,33 @@ async function logoInfo(){
   mainMenu();
 }
 
-/* ---------- Sign-up (lead capture) ---------- */
+/* ---------- Sign-up (lead capture) ----------
+   Asks: name -> business -> sponsorship amount -> email -> phone,
+   then emails the team in the background (CONFIG.leadEndpoint).
+   ------------------------------------------------------------- */
 let signup = null;   // {step, data}
-const STEPS = ["tier","name","business","email","phone","note","confirm"];
 
 async function startSignup(preTier){
-  signup = {step:"tier", data:{}};
-  if (preTier){ signup.data.tier = preTier; signup.step="name";
-    await bot(`Ooh, <b>Tier ${preTier} · ${TIERS[preTier].name}</b>. Excellent taste. 🎩`, `What's your name?`);
-    input.focus(); return; }
-  await bot(`Let's get you on the bill! 🎤 First, which tier are you feeling?`);
-  chips([1,2,3,4].map(n=>[`Tier ${n} · ${money(TIERS[n].price)}`, ()=>setTier(n)]).concat([["Not sure yet", ()=>setTier(0)]]));
+  signup = {step:"name", data:{}};
+  if (preTier) signup.data.tier = preTier;
+  post({type:"event", who:"FUNNEL", text:"Started sign-up" + (preTier ? ` (Tier ${preTier})` : "")});
+  await bot(preTier
+      ? `Ooh, <b>Tier ${preTier} · ${TIERS[preTier].name}</b>. Excellent taste. 🎩 Let's get you on the bill! First, what's your name?`
+      : `Let's get you on the bill! 🎤 First, what's your name?`);
+  input.focus();
 }
-async function setTier(n){
-  signup.data.tier = n; signup.step = "name";
-  await bot(n ? `Tier ${n}, nice! 🎶 What's your name?` : `No problem, the team can help you choose. 🎶 What's your name?`);
+function amountChips(){
+  chips([1,2,3,4].map(n=>[`${money(TIERS[n].price)} · ${TIERS[n].name}`, ()=>setAmount(n)]).concat([["Not sure yet", ()=>setAmount(0)]]));
+}
+async function setAmount(n, customText){
+  const d = signup.data;
+  d.tier = n || 0;
+  d.customAmount = customText || "";
+  signup.step = "email";
+  const said = n ? `Tier ${n} · ${TIERS[n].name} at ${money(TIERS[n].price)}. Sweet! 🎶`
+             : customText ? `${esc(customText)}. Got it, every note counts! 🎶`
+             : `No problem, the team can help you choose. 🎶`;
+  await bot(said, `Where should our team reach you? What's your email?`);
   input.focus();
 }
 async function handleSignup(text){
@@ -484,42 +523,47 @@ async function handleSignup(text){
       d.name=t; signup.step="business";
       return bot(`Nice to meet you, ${esc(t.split(" ")[0])}! 👋 What's the name of your business or organization?`);
     case "business":
-      d.business=t; signup.step="email";
-      return bot(`${esc(t)}. Love it. 🎷 What's the best email to reach you?`);
+      if (t.length<2) return bot(`What's the name of your business or organization?`);
+      d.business=t;
+      if (d.tier){ signup.step="email"; return bot(`${esc(t)}. Love it. 🎷`, `Where should our team reach you? What's your email?`); }
+      signup.step="amount";
+      await bot(`${esc(t)}. Love it. 🎷 How much are you thinking of sponsoring? Pick one, or type an amount.`);
+      return amountChips();
+    case "amount": {
+      const m = t.replace(/,/g,"").match(/\d+(\.\d+)?/);
+      if (/not sure|unsure|don'?t know|idk|undecided/i.test(t)) return setAmount(0);
+      const tm = t.match(/tier ?([1-4])/i);
+      if (tm) return setAmount(+tm[1]);
+      if (!m){ await bot(`Pick one below, or type an amount like "$750". 💵`); return amountChips(); }
+      const amt = Math.round(+m[0]);
+      const exact = [1,2,3,4].find(n => TIERS[n].price === amt);
+      return exact ? setAmount(exact) : setAmount(0, money(amt));
+    }
     case "email":
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return bot(`Hmm, that email's a little off-key. 🎵 Try again?`);
       d.email=t; signup.step="phone";
-      await bot(`Got it. Phone number? (Optional)`);
+      await bot(`Got it. And a phone number? (Optional, but it helps us reach you faster.)`);
       return chips([["Skip", ()=>handleSignup("skip")]]);
     case "phone":
-      d.phone = /^skip$/i.test(t) ? "" : t; signup.step="note";
-      await bot(`Anything else we should know? A question, a favorite tune, how you heard about us? (Optional)`);
-      return chips([["Nope, all good", ()=>handleSignup("skip")]]);
-    case "note":
-      d.note = /^(skip|nope.*|no)$/i.test(t) ? "" : t; signup.step="confirm";
-      return confirmSignup();
+      d.phone = /^skip$/i.test(t) ? "" : t; signup.step="done";
+      return submitSignup();
     default: return;
   }
 }
-async function confirmSignup(){
-  const d = signup.data;
-  const tierTxt = d.tier ? `Tier ${d.tier} · ${TIERS[d.tier].name} (${money(TIERS[d.tier].price)})` : "Not sure yet, please help me choose";
-  await bot(`Here's your lead sheet: 🎼\n<b>Tier:</b> ${tierTxt}\n<b>Name:</b> ${esc(d.name)}\n<b>Business:</b> ${esc(d.business)}\n<b>Email:</b> ${esc(d.email)}${d.phone?`\n<b>Phone:</b> ${esc(d.phone)}`:""}${d.note?`\n<b>Note:</b> ${esc(d.note)}`:""}`,
-    `Look good?`);
-  chips([["🎺 Send it!", submitSignup, "gold"],["✏️ Start over", ()=>startSignup()]]);
-}
 async function submitSignup(){
   const d = signup.data; signup = null;
-  const payload = {...d, tierName: d.tier?TIERS[d.tier].name:"Undecided", amount: d.tier?TIERS[d.tier].price:"", submittedAt:new Date().toISOString(), source: location.href};
-  if (CONFIG.leadEndpoint){
-    try{
-      await fetch(CONFIG.leadEndpoint,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(payload)});
-      await bot(`🎉 <b>And that's a wrap!</b> ${CONFIG.sponsorContactName.replace(/^the /,"The ")} will email you at ${esc(d.email)} soon with next steps and payment details.`,
-        `You just helped a bunch of kids keep swinging. Thank you! 💜🎷`);
-      return chips([["😂 Victory joke, please", joke],["📈 Why sponsor? (for your boss)", whySponsor]]);
-    }catch(e){ /* fall through to email */ }
+  const amountTxt = d.tier ? `Tier ${d.tier} · ${TIERS[d.tier].name} (${money(TIERS[d.tier].price)})` : (d.customAmount || "Not sure yet");
+  const payload = {type:"lead", name:d.name, business:d.business, email:d.email, phone:d.phone||"",
+    tier: d.tier||"", tierName: d.tier?TIERS[d.tier].name:"", amount: d.tier?TIERS[d.tier].price:(d.customAmount||"Not sure yet"),
+    page: location.href};
+  if (post(payload)){
+    await bot(`🎉 <b>You're all set, ${esc(d.name.split(" ")[0])}!</b> Our team has been notified and will reach out to you at <b>${esc(d.email)}</b> soon.`,
+      `Here's what I sent them:\n<b>Business:</b> ${esc(d.business)}\n<b>Sponsorship:</b> ${esc(amountTxt)}${d.phone?`\n<b>Phone:</b> ${esc(d.phone)}`:""}`,
+      `You just helped a bunch of kids keep swinging. Thank you! 💜🎷`);
+    return chips([["😂 Victory joke, please", joke],["⬅️ Back to menu", async()=>{await bot("Encore! 🎼"); mainMenu();}]]);
   }
-  const body = encodeURIComponent(`Hi! I'd like to sponsor the Campana Jazz Festival.\n\nTier: ${payload.tierName} ${payload.amount?"("+money(payload.amount)+")":""}\nName: ${d.name}\nBusiness: ${d.business}\nEmail: ${d.email}\nPhone: ${d.phone||"-"}\nNote: ${d.note||"-"}`);
+  // Fallback when no endpoint is set up: a pre-written email the visitor sends.
+  const body = encodeURIComponent(`Hi! I'd like to sponsor the Campana Jazz Festival.\n\nSponsorship: ${amountTxt}\nName: ${d.name}\nBusiness: ${d.business}\nEmail: ${d.email}\nPhone: ${d.phone||"-"}`);
   const href = `mailto:${CONFIG.sponsorEmail}?subject=${encodeURIComponent("Campana sponsorship: "+d.business)}&body=${body}`;
   await bot(`Almost there! Tap below to send your details to <b>${CONFIG.sponsorEmail}</b>. It's already written for you. ✉️`,
     `<a href="${href}" style="display:inline-block;background:#c9962b;color:#fff;padding:9px 16px;border-radius:999px;font-weight:800;text-decoration:none">📨 Send my sponsorship email</a>\nIf the button doesn't open your email app, write to ${CONFIG.sponsorEmail}.`,
@@ -551,9 +595,10 @@ const INTENTS = [
   [/(bye|later|no thanks|that'?s all)/i, async()=>{await bot(`Catch you on the flip side! 🎷 I'll be right here if you need me.`);}]
 ];
 async function understand(text){
-  if (signup && signup.step !== "tier" && signup.step !== "confirm") return handleSignup(text);
+  if (signup && signup.step !== "done") return handleSignup(text);
   for (const item of KB) if (item.re.test(text)) return answerKB(item);
   for (const [re, fn] of INTENTS) if (re.test(text)) return fn();
+  post({type:"event", who:"UNANSWERED", text: text.slice(0,600)});
   await bot(`Ha! That one's a little too avant-garde for me. 🎺 I'm a one-genre bot: sponsorships. Try one of these:`);
   mainMenu();
 }
@@ -574,7 +619,7 @@ $("#closeBtn").onclick = closeChat;
 $("#restartBtn").onclick = () => { log.innerHTML=""; lastSender=null; signup=null; greet(); };
 $("#composer").addEventListener("submit", e => {
   e.preventDefault(); const t = input.value.trim(); if (!t) return;
-  me(t); input.value=""; understand(t);
+  me(t, "typed"); input.value=""; understand(t);
 });
 document.addEventListener("keydown", e => { if (e.key==="Escape" && chat.classList.contains("open") && !document.body.classList.contains("embed")) closeChat(); });
 
@@ -582,6 +627,7 @@ document.addEventListener("keydown", e => { if (e.key==="Escape" && chat.classLi
 // Otherwise the page opens with the chat already open, because the
 // "Want to be a sponsor?" button is meant to send people straight here.
 const params = new URLSearchParams(location.search);
+post({type:"event", who:"VISIT", text: (TRACK.embed ? "Opened chat (embedded)" : "Opened sponsor page") + (TRACK.referrer ? ` · came from ${TRACK.referrer}` : "")});
 if (params.get("embed")==="1"){ document.body.classList.add("embed"); started=true; greet(); }
 else { setTimeout(openChat, 450); }
 </script>
