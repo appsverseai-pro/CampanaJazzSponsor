@@ -585,5 +585,9 @@ const params = new URLSearchParams(location.search);
 if (params.get("embed")==="1"){ document.body.classList.add("embed"); started=true; greet(); }
 else { setTimeout(openChat, 450); }
 </script>
+<script type="module">
+import { inject } from 'https://cdn.jsdelivr.net/npm/@vercel/analytics@1/dist/index.js';
+inject();
+</script>
 </body>
 </html>
